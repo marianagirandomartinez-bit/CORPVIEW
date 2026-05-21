@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>CorpView</title>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;700;800&family=IBM+Plex+Mono:wght@400;500;700&display=swap" rel="stylesheet"/>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+body{background:#080808;color:#fff;font-family:'IBM Plex Mono',monospace;}
+::-webkit-scrollbar{width:3px;}
+::-webkit-scrollbar-thumb{background:#222;border-radius:4px;}
+@keyframes spin{to{transform:rotate(360deg);}}
+@keyframes fadeUp{from{opacity:0;transform:translateY(10px);}to{opacity:1;transform:translateY(0);}}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.3}}
+input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const SUPABASE_URL = "https://mcgwqemcltpiytdruzvl.supabase.co";
+const SUPABASE_KEY = "sb_publishable_FO5DPLFLeG4v1sTQYF1HTA_yRUnZaD9";
+
+async function sb(table, method="GET", body=null, filters="") {
+  const url = `${SUPABASE_URL}/rest/v1/${table}${filters}`;
+  const res = await fetch(url, {
+    method,
+    headers: {
+      "apikey": SUPABASE_KEY,
+      "Authorization": `Bearer ${SUPABASE_KEY}`,
+      "Content-Type": "application/json",
+      "Prefer": method==="POST"?"return=representation":"",
+    },
+    body: body ? JSON.stringify(body) : null,
+  });
+  if(!res.ok) return null;
+  const text = await res.text();
+  return text ? JSON.parse(text) : [];
+}
+
+const NEGOCIOS = [
+  {id:"sazon",nombre:"Sazón Paisa",emoji:"🌶️",color:"#F4732A",turnos:["Día","Noche"]},
+  {id:"fruti",nombre:"Fruti Tuty",emoji:"🍓",color:"#E8394B",turnos:["Mañana","Tarde","Noche"]},
+  {id:"rapi",nombre:"Rapifritos",emoji:"🍟",color:"#F4C430",turnos:["Noche"]},
+  {id:"dulzetta",nombre:"Dulzetta",emoji:"🍬",color:"#D966C8",turnos:["Día"]},
+];
+
+const CATEGORIAS = ["Arriendo","Servicios públicos","Nómina","Insumos/Materia prima","Domicilios (comisión)","Mantenimiento","Publicidad","Imprevistos","Otro"];
+
+const fmt = n => "$"+(parseFloat(n)||0).toLocaleString("es-CO");
+const hoy = () => new Date().toISOString().split("T")[0];
+
+function Spinner({color="#F4732A"}) {
+  return <div style={{display:"flex",justifyContent:"center",padding:"24px 0"}}>
+    <div style={{width:32,height:32,borderRadius:"50%",border:"3px solid #1a1a1a",borderTop:`3px solid ${color}`,animation:"spin 0.8s linear infinite"}}/>
+  </div>;
+}
+
+function Campo({label,value,onChange,type="text",placeholder="",color="#F4732A"}) {
+  return <div style={{marginBottom:12}}>
+    <label style={{display:"block",color:"#555",fontSize:10,letterSpacing:1,textTransform:"uppercase",marginBottom:5}}>{label}</label>
+    <input type={type} value={value} onChange={e=>onChange(e.target.value)} placeholder={placeholder}
+      style={{width:"100%",background:"#0d0d0d",border:"1px solid #1e1e1e",borderRadius:10,padding:"10px 14px",color:"#fff",fontSize:13,fontFamily:"'IBM Plex Mono',monospace",outline:"none"}}
+      onFocus={e=>e.target.style.borderColor=color} onBlur={e=>e.target.style.borderColor="#1e1e1e"}/>
+  </div>;
+}
+
+function Boton({label,onClick,color,disabled,full=true}) {
+  return <button onClick={onClick} disabled={disabled} style={{
+    width:full?"100%":"auto",background:disabled?"#1a1a1a":color,
+    color:disabled?"#444":"#000",border:"none",borderRadius:12,padding:"12px 20px",
+    fontFamily:"'Syne',sans-serif",fontWeight:800,fontSize:13,
+    cursor:disabled?"not-allowed":"pointer",
+    boxShadow:disabled?"none":`0 4px 20px ${color}44`,
+    transition:"all 0.2s",marginBottom:8,
+  }}>{label}</button>;
+}
+
+function Dashboard() {
+  const [resumen,setResumen] = React.useState([]);
+  const [loading,setLoading] = React.useState(true);
+
+  React.useEffect(()=>{cargar();},[]);
+
+  const cargar = async () => {
+    setLoading(true);
+    const results = await Promise.all(NEGOCIOS.map(async n => {
+      const [ventas,gastos,nomina,cuadres] = await Promise.all([
+        sb("ventas_netas","GET",null,`?negocio_id=eq.${n.id}&fecha=eq.${hoy()}`),
+        sb("gastos","GET",null,`?negocio_id=eq.${n.id}`),
+        sb("nomina","GET",null,`?negocio_id=eq.${n.id}&activo=eq.true`),
+        sb("cuadres","GET",null,`?negocio_id=eq.${n.id}&fecha=eq.${hoy()}`),
+      ]);
+      const tv=(ventas||[]).reduce((a,v)=>a+v.total_ventas,0);
+      const tg=(gastos||[]).reduce((a,g)=>a+g.monto,0);
+      const tn=(nomina||[]).reduce((a,e)=>a+e.salario_base,0);
+      const ch=cuadres||[];
+      return {...n,tv,tg,tn,neto:tv-tg-tn,ch:ch.length,dif:ch.some(c=>c.diferencia!==0)};
+    }));
+    setResumen(results);
+    setLoading(false);
+  };
+
+  const totalV=resumen.reduce((a,n)=>a+n.tv,0);
+  const totalG=resumen.reduce((a,n)=>a+n.tg+n.tn,0);
+
+  return <div>
+    <div style={{background:"#0d0d0d",border:"1px solid #1a1a1a",borderRadius:16,padding:16,marginBottom:16}}>
+      <div style={{color:"#444",fontSize:10,letterSpacing:2,textTransform:"uppercase",marginBottom:10}}>Consolidado corporativo hoy</div>
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:10}}>
+        <div><div style={{color:"#555",fontSize:9,textTransform:"uppercase"}}>Ventas</div><div style={{color:"#4BE87A",fontFamily:"'Syne',sans-serif",fontWeight:800,fontSize:14}}>{fmt(totalV)}</div></div>
+        <div><div style={{color:"#555",fontSize:9,textTransform:"uppercase"}}>Gastos</div><div style={{color:"#E85C5C",fontFamily:"'Syne',sans-serif",fontWeight:800,fontSize:14}}>{fmt(totalG)}</div></div>
+        <div><div style={{color:"#555",fontSize:9,textTransform:"uppercase"}}>Neto</div><div style={{color:"#E8B84B",fontFamily:"'Syne',sans-serif",fontWeight:800,fontSize:14}}>{fmt(totalV-totalG)}</div></div>
+      </div>
+    </div>
+    {loading?<Spinner/>:resumen.map(n=>(
+      <div key={n.id} style={{background:"#0d0d0d",border:`1px solid ${n.color}33`,borderRadius:14,padding:"14px 16px",marginBottom:10,borderLeft:`3px solid ${n.color}`}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10}}>
+          <div>
+            <div style={{fontSize:18}}>{n.emoji}</div>
+            <div style={{fontFamily:"'Syne',sans-serif",fontWeight:700,color:"#fff",fontSize:15}}>{n.nombre}</div>
+          </div>
+          <div style={{display:"flex",gap:6}}>
+            {n.ch>0&&<div style={{background:"#0d1a10",border:"1px solid #1a3320",borderRadius:20,padding:"3px 10px",color:"#4BE87A",fontSize:10}}>{n.ch} cuadres</div>}
+            {n.dif&&<div style={{background:"#1a0d0d",border:"1px solid #3a1010",borderRadius:20,padding:"3px 10px",color:"#E85C5C",fontSize:10}}>⚠️ Dif.</div>}
+          </div>
+        </div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
+          <div><div style={{color:"#555",fontSize:9,textTransform:"uppercase"}}>Ventas</div><div style={{color:"#4BE87A",fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:13}}>{fmt(n.tv)}</div></div>
+          <div><div style={{color:"#555",fontSize:9,textTransform:"uppercase"}}>Gastos</div><div style={{color:"#E85C5C",fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:13}}>{fmt(n.tg+n.tn)}</div></div>
+          <div><div style={{color:"#555",fontSize:9,textTransform:"uppercase"}}>Neto</div><div style={{color:n.neto>=0?"#E8B84B":"#E85C5C",fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:13}}>{fmt(n.neto)}</div></div>
+        </div>
+      </div>
+    ))}
+    <button onClick={cargar} style={{width:"100%",background:"transparent",border:"1px solid #1a1a1a",borderRadius:10,padding:"10px",color:"#444",fontSize:11,fontFamily:"'IBM Plex Mono',monospace",cursor:"pointer",marginTop:8}}>
+      🔄 Actualizar
+    </button>
+  </div>;
+}
+
+function ModuloCuadres({negocio}) {
+  const [turno,setTurno]=React.useState(negocio.turnos[0]);
+  const [cajero,setCajero]=React.useState("");
+  const [imagen,setImagen]=React.useState(null);
+  const [imgB64,setImgB64]=React.useState(null);
+  const [loading,setLoading]=React.useState(false);
+  const [resultado,setResultado]=React.useState(null);
+  const [guardando,setGuardando]=React.useState(false);
+  const [cuadres,setCuadres]=React.useState([]);
+  const fileRef=React.useRef();
+
+  React.useEffect(()=>{cargar();},[negocio.id]);
+
+  const cargar=async()=>{
+    const data=await sb("cuadres","GET",null,`?negocio_id=eq.${negocio.id}&fecha=eq.${hoy()}&order=creado_at.desc`);
+    setCuadres(data||[]);
+  };
+
+  const handleImg=e=>{
+    const f=e.target.files[0];
+    if(!f)return;
+    setResultado(null);
+    setImagen(URL.createObjectURL(f));
+    const r=new FileReader();
+    r.onload=ev=>setImgB64(ev.target.result.split(",")[1]);
+    r.readAsDataURL(f);
+  };
+
+  const analizar=async()=>{
+    if(!imgB64)return;
+    setLoading(true);
+    const prompt=`Analiza esta imagen de cuadre de caja del negocio "${negocio.nombre}", turno "${turno}". Devuelve SOLO JSON sin texto adicional: {"desglose":[{"metodo":"Efectivo","valor":0},{"metodo":"QR/Nequi","valor":0},{"metodo":"Datáfono","valor":0},{"metodo":"Transferencia","valor":0},{"metodo":"Rappi","valor":0},{"metodo":"Didi","valor":0}],"totalCajera":0,"totalPOS":0,"diferencia":0,"alertas":[],"observaciones":""}`;
+    try {
+      const res=await fetch("https://api.anthropic.com/v1/messages",{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({model:"claude-sonnet-4-20250514",max_tokens:1000,
+          messages:[{role:"user",content:[
+            {type:"image",source:{type:"base64",media_type:"image/jpeg",data:imgB64}},
+            {type:"text",text:prompt}
+          ]}]})
+      });
+      const data=await res.json();
+      const txt=data.content?.map(b=>b.text||"").join("").trim();
+      const parsed=JSON.parse(txt.replace(/```json|```/g,"").trim());
+      parsed.desglose=parsed.desglose.filter(d=>d.valor>0);
+      setResultado(parsed);
+    } catch{setResultado({error:true});}
+    setLoading(false);
+  };
+
+  const guardar=async()=>{
+    if(!resultado)return;
+    setGuardando(true);
+    await sb("cuadres","POST",{negocio_id:negocio.id,turno,cajero,desglose:resultado.desglose,total_cajera:resultado.totalCajera,total_pos:resultado.totalPOS,diferencia:resultado.diferencia,alertas:resultado.alertas,observaciones:resultado.observaciones});
+    setImagen(null);setImgB64(null);setResultado(null);setCajero("");
+    await cargar();
+    setGuardando(false);
+  };
+
+  return <div>
+    <div style={{display:"flex",gap:6,marginBottom:16}}>
+      {negocio.turnos.map(t=>(
+        <button key={t} onClick={()=>setTurno(t)} style={{flex:1,background:turno===t?"#1a1a1a":"transparent",color:turno===t?"#fff":"#444",border:turno===t?`1px solid ${negocio.color}55`:"1px solid #1a1a1a",borderRadius:10,padding:"8px 0",fontSize:11,fontFamily:"'IBM Plex Mono',monospace",cursor:"pointer"}}>
+          {t==="Mañana"?"🌅":t==="Tarde"?"☀️":t==="Noche"?"🌙":"🌤️"} {t}
+        </button>
+      ))}
+    </div>
+    <Campo label="👤 Cajero" value={cajero} onChange={setCajero} placeholder="Nombre" color={negocio.color}/>
+    {!imagen&&<div onClick={()=>fileRef.current.click()} style={{border:`2px dashed ${negocio.color}44`,borderRadius:16,padding:"32px 16px",textAlign:"center",cursor:"pointer",marginBottom:16}}>
+      <div style={{fontSize:36,marginBottom:8}}>📸</div>
+      <div style={{fontFamily:"'Syne',sans-serif",fontWeight:700,color:"#fff",marginBottom:4}}>Foto del cuadre</div>
+      <div style={{color:"#555",fontSize:11}}>Toca para subir</div>
+    </div>}
+    <input ref={fileRef} type="file" accept="image/*" capture="environment" style={{display:"none"}} onChange={handleImg}/>
+    {imagen&&!resultado&&<div style={{marginBottom:16}}>
+      <div style={{position:"relative",borderRadius:12,overflow:"hidden",marginBottom:10}}>
+        <img src={imagen} alt="cuadre" style={{width:"100%",maxHeight:240,objectFit:"cover"}}/>
+        <button onClick={()=>{setImagen(null);setImgB64(null);}} style={{position:"absolute",top:8,right:8,background:"#000c",color:"#fff",border:"none",borderRadius:"50%",width:28,height:28,cursor:"pointer"}}>✕</button>
+      </div>
+      {!loading&&<Boton label="🤖 Analizar con IA" onClick={analizar} color={negocio.color}/>}
+      {loading&&<><Spinner color={negocio.color}/><div style={{textAlign:"center",color:"#555",fontSize:11}}>Analizando...</div></>}
+    </div>}
+    {resultado&&!resultado.error&&<div>
+      <div style={{background:"#0d0d0d",border:`1px solid ${negocio.color}33`,borderRadius:14,padding:14,marginBottom:12}}>
+        <div style={{color:negocio.color,fontSize:11,fontWeight:700,marginBottom:10}}>🤖 Análisis IA</div>
+        {resultado.desglose.map((d,i)=>(
+          <div key={i} style={{display:"flex",justifyContent:"space-between",padding:"6px 0",borderBottom:"1px solid #1a1a1a"}}>
+            <span style={{color:"#888",fontSize:12}}>{d.metodo}</span>
+            <span style={{color:negocio.color,fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:12}}>{fmt(d.valor)}</span>
+          </div>
+        ))}
+        <div style={{marginTop:10,display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8}}>
+          <div><div style={{color:"#555",fontSize:9}}>CAJERA</div><div style={{color:"#4BE87A",fontFamily:"'Syne',sans-serif",fontWeight:800}}>{fmt(resultado.totalCajera)}</div></div>
+          <div><div style={{color:"#555",fontSize:9}}>POS</div><div style={{color:"#4A9EF4",fontFamily:"'Syne',sans-serif",fontWeight:800}}>{fmt(resultado.totalPOS)}</div></div>
+          <div><div style={{color:"#555",fontSize:9}}>DIF</div><div style={{color:resultado.diferencia===0?"#4BE87A":"#E85C5C",fontFamily:"'Syne',sans-serif",fontWeight:800}}>{resultado.diferencia===0?"✅":fmt(resultado.diferencia)}</div></div>
+        </div>
+      </div>
+      <Boton label={guardando?"Guardando...":"💾 Guardar"} onClick={guardar} color={negocio.color} disabled={guardando}/>
+    </div>}
+    {cuadres.length>0&&<div style={{marginTop:20}}>
+      <div style={{color:"#444",fontSize:10,letterSpacing:1,textTransform:"uppercase",marginBottom:8}}>Cuadres de hoy</div>
+      {cuadres.map(c=>(
+        <div key={c.id} style={{background:"#0d0d0d",border:"1px solid #1a1a1a",borderRadius:10,padding:"10px 14px",marginBottom:6,display:"flex",justifyContent:"space-between"}}>
+          <div><div style={{color:"#fff",fontSize:12}}>{c.turno}{c.cajero?` · ${c.cajero}`:""}</div><div style={{color:"#555",fontSize:10}}>{new Date(c.creado_at).toLocaleTimeString("es-CO",{hour:"2-digit",minute:"2-digit"})}</div></div>
+          <div style={{color:c.diferencia===0?"#4BE87A":"#E8B84B",fontFamily:"'Syne',sans-serif",fontWeight:700,fontSize:12}}>{c.diferencia===0?"✅ Cuadra":fmt(c.diferencia)}</div>
+        </div>
+      ))}
+    </div>}
+  </div>;
+}
+
+function ModuloVentas({negocio}) {
+  const [fecha,setFecha]=React.useState(hoy());
+  const [total,setTotal]=React.useState("");
+  const [efectivo,setEfectivo]=React.useState("");
+  const [digital,setDigital]=React.useState("");
+  const [plat,setPlat]=React.useState("");
+  const [notas,setNotas]=React.useState("");
+  const [guardando,setGuardando]=React.useState(false);
+  const [registros,setRegistros]=React.useState([]);
+  const [loading,setLoading]=React.useState(true);
+
+  React.useEffect(()=>{cargar();},[negocio.id]);
+
+  const cargar=async()=>{
+    setLoading(true);
+    const data=await sb("ventas_netas","GET",null,`?negocio_id=eq.${negocio.id}&order=fecha.desc&limit=10`);
+    setRegistros(data||[]);
+    setLoading(false);
+  };
+
+  const guardar=async()=>{
+    setGuardando(true);
+    await sb("ventas_netas","POST",{negocio_id:negocio.id,fecha,total_ventas:parseFloat(total)||0,total_efectivo:parseFloat(efectivo)||0,total_digital:parseFloat(digital)||0,total_plataformas:parseFloat(plat)||0,notas});
+    setTotal("");setEfectivo("");setDigital("");setPlat("");setNotas("");
+    await cargar();
+    setGuardando(false);
+  };
+
+  return <div>
+    <Campo label="📅 Fecha" value={fecha} onChange={setFecha} type="date" color={negocio.color}/>
+    <Campo label="💰 Total ventas" value={total} onChange={setTotal} type="number" placeholder="0" color={negocio.color}/>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+      <Campo label="💵 Efectivo" value={efectivo} onChange={setEfectivo} type="number" placeholder="0" color={negocio.color}/>
+      <Campo label="📱 Digital" value={digital} onChange={setDigital} type="number" placeholder="0" color={negocio.color}/>
+    </div>
+    <Campo label="🛵 Plataformas" value={plat} onChange={setPlat} type="number" placeholder="0" color={negocio.color}/>
+    <Boton label={guardando?"Guardando...":"💾 Registrar ventas"} onClick={guardar} color={negocio.color} disabled={guardando}/>
+    {loading?<Spinner color={negocio.color}/>:<div style={{marginTop:16}}>
+      {registros.map(r=>(
+        <div key={r.id} style={{background:"#0d0d0d",border:"1px solid #1a1a1a",borderRadius:10,padding:"10px 14px",marginBottom:6}}>
+          <div style={{display:"flex",justifyContent:"space-between",marginBottom:4}}>
+            <span style={{color:"#888",fontSize:11}}>{r.fecha}</span>
+            <span style={{color:negocio.color,fontFamily:"'Syne',sans-serif",fontWeight:700}}>{fmt(r.total_ventas)}</span>
+          </div>
+        </div>
+      ))}
+    </div>}
+  </div>;
+}
+
+function ModuloGastos({negocio}) {
+  const [fecha,setFecha]=React.useState(hoy());
+  const [cat,setCat]=React.useState(CATEGORIAS[0]);
+  const [desc,setDesc]=React.useState("");
+  const [monto,setMonto]=React.useState("");
+  const [fijo,setFijo]=React.useState(false);
+  const [guardando,setGuardando]=React.useState(false);
+  const [gastos,setGastos]=React.useState([]);
+  const [loading,setLoading]=React.useState(true);
+
+  React.useEffect(()=>{cargar();},[negocio.id]);
+
+  const cargar=async()=>{
+    setLoading(true);
+    const data=await sb("gastos","GET",null,`?negocio_id=eq.${negocio.id}&order=fecha.desc&limit=20`);
+    setGastos(data||[]);
+    setLoading(false);
+  };
+
+  const guardar=async()=>{
+    if(!monto)return;
+    setGuardando(true);
+    await sb("gastos","POST",{negocio_id:negocio.id,fecha,categoria:cat,descripcion:desc,monto:parseFloat(monto),es_fijo:fijo});
+    setDesc("");setMonto("");
+    await cargar();
+    setGuardando(false);
+  };
+
+  const total=gastos.reduce((a,g)=>a+(g.monto||0),0);
+
+  return <div>
+    <div style={{background:"#0d0d0d",border:`1px solid ${negocio.color}33`,borderRadius:12,padding:"12px 14px",marginBottom:16,display:"flex",justifyContent:"space-between"}}>
+      <div><div style={{color:"#555",fontSize:10,textTransform:"uppercase"}}>Total gastos</div><div style={{color:"#E85C5C",fontFamily:"'Syne',sans-serif",fontWeight:800,fontSize:18}}>{fmt(total)}</div></div>
+      <span style={{fontSize:28}}>📊</span>
+    </div>
+    <Campo label="📅 Fecha" value={fecha} onChange={setFecha} type="date" color={negocio.color}/>
+    <div style={{marginBottom:12}}>
+      <label style={{display:"block",color:"#555",fontSize:10,letterSpacing:1,textTransform:"uppercase",marginBottom:5}}>Categoría</label>
+      <select value={cat} onChange={e=>setCat(e.target.value)} style={{width:"100%",background:"#0d0d0d",border:"1px solid #1e1e1e",borderRadius:10,padding:"10px 14px",color:"#fff",fontSize:13,fontFamily:"'IBM Plex Mono',monospace",outline:"none",cursor:"pointer"}}>
+        {CATEGORIAS.map(c=><option key={c} value={c}>{c}</option>)}
+      </select>
+    </div>
+    <Campo label="Descripción" value={desc} onChange={setDesc} placeholder="Ej: Pago arriendo" color={negocio.color}/>
+    <Campo label="💸 Monto" value={monto} onChange={setMonto} type="number" placeholder="0" color={negocio.color}/>
+    <div onClick={()=>setFijo(!fijo)} style={{display:"flex",alignItems:"center",gap:10,padding:"10px 14px",background:fijo?"#0d1a10":"#0d0d0d",border:`1px solid ${fijo?"#1a3320":"#1a1a1a"}`,borderRadius:10,cursor:"pointer",marginBottom:12}}>
+      <div style={{width:18,height:18,borderRadius:4,background:fijo?"#4BE87A":"#1a1a1a",display:"flex",alignItems:"center",justifyContent:"center",fontSize:12}}>{fijo?"✓":""}</div>
+      <span style={{color:fijo?"#4BE87A":"#555",fontSize:12}}>Gasto fijo mensual</span>
+    </div>
+    <Boton label={guardando?"Guardando...":"💾 Registrar gasto"} onClick={guardar} color={negocio.color} disabled={guardando||!monto}/>
+    {loading?<Spinner color={negocio.color}/>:<div style={{marginTop:16}}>
+      {gastos.map(g=>(
+        <div key={g.id} style={{background:"#0d0d0d",border:"1px solid #1a1a1a",borderRadius:10,padding:"10px 14px",marginBottom:6,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <div><div style={{color:"#fff",fontSize:12}}>{g.categoria}</div><div style={{color:"#555",fontSize:10}}>{g.fecha}{g.es_fijo?" · 🔄 Fijo":""}</div></div>
+          <div style={{color:"#E85C5C",fontFamily:"'Syne',sans-serif",fontWeight:700}}>{fmt(g.monto)}</div>
+        </div>
+      ))}
+    </div>}
+  </div>;
+}
+
+function ModuloNomina({negocio}) {
+  const [nombre,setNombre]=React.useState("");
+  const [cargo,setCargo]=React.useState("");
+  const [salario,setSalario]=React.useState("");
+  const [empleados,setEmpleados]=React.useState([]);
+  const [loading,setLoading]=React.useState(true);
+  const [guardando,setGuardando]=React.useState(false);
+  const [vista,setVista]=React.useState("lista");
+
+  React.useEffect(()=>{cargar();},[negocio.id]);
+
+  const cargar=async()=>{
+    setLoading(true);
+    const data=await sb("nomina","GET",null,`?negocio_id=eq.${negocio.id}&activo=eq.true&order=nombre`);
+    setEmpleados(data||[]);
+    setLoading(false);
+  };
+
+  const guardar=async()=>{
+    if(!nombre)return;
+    setGuardando(true);
+    await sb("nomina","POST",{negocio_id:negocio.id,nombre,cargo,salario_base:parseFloat(salario)||0});
+    setNombre("");setCargo("");setSalario("");
+    await cargar();
+    setGuardando(false);
+    setVista("lista");
+  };
+
+  const total=empleados.reduce((a,e)=>a+(e.salario_base||0),0);
+
+  return <div>
+    <div style={{background:"#0d0d0d",border:`1px solid ${negocio.color}33`,borderRadius:12,padding:"12px 14px",marginBottom:16,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+      <div><div style={{color:"#555",fontSize:10,textTransform:"uppercase"}}>Nómina mensual</div><div style={{color:negocio.color,fontFamily:"'Syne',sans-serif",fontWeight:800,fontSize:18}}>{fmt(total)}</div></div>
+      <div style={{textAlign:"right"}}><div style={{color:"#555",fontSize:10,textTransform:"uppercase"}}>Colaboradores</div><div style={{color:"#fff",fontFamily:"'Syne',sans-serif",fontWeight:800,fontSize:18}}>{empleados.length}</div></div>
+    </div>
+    <div style={{display:"flex",gap:6,marginBottom:16}}>
+      {["lista","agregar"].map(v=>(
+        <button key={v} onClick={()=>setVista(v)} style={{flex:1,background:vista===v?negocio.color:"#111",color:vista===v?"#000":"#555",border:"none",borderRadius:10,padding:"8px",fontSize:11,fontFamily:"'IBM Plex Mono',monospace",fontWeight:vista===v?700:400,cursor:"pointer"}}>
+          {v==="lista"?"👥 Lista":"➕ Agregar"}
+        </button>
+      ))}
+    </div>
+    {vista==="agregar"&&<div>
+      <Campo label="👤 Nombre" value={nombre} onChange={setNombre} placeholder="Nombre completo" color={negocio.color}/>
+      <Campo label="💼 Cargo" value={cargo} onChange={setCargo} placeholder="Ej: Cajera" color={negocio.color}/>
+      <Campo label="💰 Salario base" value={salario} onChange={setSalario} type="number" placeholder="0" color={negocio.color}/>
+      <Boton label={guardando?"Guardando...":"💾 Agregar"} onClick={guardar} color={negocio.color} disabled={guardando||!nombre}/>
+    </div>}
+    {vista==="lista"&&(loading?<Spinner color={negocio.color}/>:(
+      empleados.length===0?<div style={{textAlign:"center",color:"#444",padding:"32px 0"}}>No hay colaboradores</div>:
+      empleados.map(e=>(
+        <div key={e.id} style={{background:"#0d0d0d",border:"1px solid #1a1a1a",borderRadius:10,padding:"12px 14px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <div><div style={{color:"#fff",fontSize:13,fontWeight:600}}>{e.nombre}</div><div style={{color:"#555",fontSize:11}}>{e.cargo||"Sin cargo"}</div></div>
+          <div style={{color:negocio.color,fontFamily:"'Syne',sans-serif",fontWeight:700}}>{fmt(e.salario_base)}</div>
+        </div>
+      ))
+    ))}
+  </div>;
+}
+
+function App() {
+  const [modulo,setModulo]=React.useState("dashboard");
+  const [negocioId,setNegocioId]=React.useState("sazon");
+  const negocio=NEGOCIOS.find(n=>n.id===negocioId);
+  const necesitaNegocio=["cuadres","ventas","gastos","nomina"].includes(modulo);
+  const NAV=[{id:"dashboard",label:"📊",title:"Dashboard"},{id:"cuadres",label:"📸",title:"Cuadres"},{id:"ventas",label:"💰",title:"Ventas"},{id:"gastos",label:"📦",title:"Gastos"},{id:"nomina",label:"👥",title:"Nómina"}];
+
+  return <>
+    <div style={{maxWidth:480,margin:"0 auto",minHeight:"100vh",paddingBottom:80}}>
+      <div style={{padding:"20px 18px 14px",borderBottom:"1px solid #141414",position:"sticky",top:0,background:"#080808",zIndex:20}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:necesitaNegocio?12:0}}>
+          <div>
+            <div style={{color:"#333",fontSize:9,letterSpacing:2,textTransform:"uppercase"}}>Sistema Corporativo</div>
+            <div style={{fontFamily:"'Syne',sans-serif",fontWeight:800,fontSize:22,color:"#fff",lineHeight:1}}>Corp<span style={{color:negocio.color}}>View</span></div>
+          </div>
+          <div style={{display:"flex",alignItems:"center",gap:6}}>
+            <div style={{width:7,height:7,borderRadius:"50%",background:"#4BE87A",animation:"pulse 2s infinite"}}/>
+            <span style={{color:"#444",fontSize:10}}>Conectado</span>
+          </div>
+        </div>
+        {necesitaNegocio&&<div style={{display:"flex",gap:5,overflowX:"auto",paddingBottom:2}}>
+          {NEGOCIOS.map(n=>(
+            <button key={n.id} onClick={()=>setNegocioId(n.id)} style={{background:negocioId===n.id?n.color:"#111",color:negocioId===n.id?"#000":"#555",border:"none",borderRadius:20,padding:"5px 11px",fontSize:11,fontFamily:"'IBM Plex Mono',monospace",fontWeight:negocioId===n.id?700:400,cursor:"pointer",whiteSpace:"nowrap"}}>
+              {n.emoji} {n.nombre}
+            </button>
+          ))}
+        </div>}
+      </div>
+      <div style={{padding:"16px 18px",animation:"fadeUp 0.3s ease"}}>
+        {modulo==="dashboard"&&<Dashboard/>}
+        {modulo==="cuadres"&&<ModuloCuadres negocio={negocio}/>}
+        {modulo==="ventas"&&<ModuloVentas negocio={negocio}/>}
+        {modulo==="gastos"&&<ModuloGastos negocio={negocio}/>}
+        {modulo==="nomina"&&<ModuloNomina negocio={negocio}/>}
+      </div>
+      <div style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:480,background:"#080808",borderTop:"1px solid #141414",display:"flex",padding:"8px 10px 12px"}}>
+        {NAV.map(n=>(
+          <button key={n.id} onClick={()=>setModulo(n.id)} style={{flex:1,background:"transparent",border:"none",cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:3,padding:"6px 0"}}>
+            <span style={{fontSize:20}}>{n.label}</span>
+            <span style={{fontSize:9,fontFamily:"'IBM Plex Mono',monospace",color:modulo===n.id?negocio.color:"#444",fontWeight:modulo===n.id?700:400}}>{n.title}</span>
+            {modulo===n.id&&<div style={{width:4,height:4,borderRadius:"50%",background:negocio.color}}/>}
+          </button>
+        ))}
+      </div>
+    </div>
+  </>;
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
